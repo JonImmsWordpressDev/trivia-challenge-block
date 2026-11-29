@@ -52,6 +52,13 @@ class Trivia_Challenge_API {
 	const POOL_SIZE = 50;
 
 	/**
+	 * Seconds Open Trivia DB wants between requests from one IP.
+	 *
+	 * @var int
+	 */
+	const RATE_LIMIT_WAIT = 5;
+
+	/**
 	 * Initialize the API handler
 	 */
 	public static function init() {
@@ -202,6 +209,20 @@ class Trivia_Challenge_API {
 			}
 
 			set_transient( $small_key, 1, WEEK_IN_SECONDS );
+
+			// The probe just used up Open Trivia DB's one request per 5 seconds, so
+			// an immediate retry is refused. Wait once and try again.
+			$pool = self::fetch_from_api( $category, $difficulty, $small_size );
+
+			if ( is_wp_error( $pool ) && 'rate_limited' === $pool->get_error_code() ) {
+				$wait = (int) apply_filters( 'trivia_challenge_rate_limit_wait', self::RATE_LIMIT_WAIT );
+				if ( $wait > 0 ) {
+					sleep( $wait );
+				}
+				$pool = self::fetch_from_api( $category, $difficulty, $small_size );
+			}
+
+			return $pool;
 		}
 
 		return self::fetch_from_api( $category, $difficulty, $small_size );
@@ -282,6 +303,15 @@ class Trivia_Challenge_API {
 			return new \WP_Error(
 				'not_enough_questions',
 				__( 'API returned no questions', 'trivia-challenge-block' ),
+				array( 'status' => 500 )
+			);
+		}
+
+		// Open Trivia DB response code 5: rate limited (one request per IP every 5 seconds).
+		if ( is_array( $data ) && isset( $data['response_code'] ) && 5 === $data['response_code'] ) {
+			return new \WP_Error(
+				'rate_limited',
+				__( 'API rate limit reached', 'trivia-challenge-block' ),
 				array( 'status' => 500 )
 			);
 		}
