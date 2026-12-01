@@ -588,7 +588,14 @@ const SetupScreen = ( { onStart } ) => {
 /**
  * Quiz Screen Component
  */
-const QuizScreen = ( { questions, onComplete, onRestart, resumeState } ) => {
+const QuizScreen = ( {
+	questions,
+	onComplete,
+	onRestart,
+	resumeState,
+	category,
+	difficulty,
+} ) => {
 	const settings = useSettings();
 	const [ currentQuestionIndex, setCurrentQuestionIndex ] = useState(
 		resumeState?.currentQuestionIndex || 0
@@ -652,6 +659,8 @@ const QuizScreen = ( { questions, onComplete, onRestart, resumeState } ) => {
 				score,
 				correctAnswers,
 				streak,
+				category,
+				difficulty,
 				timestamp: Date.now(),
 			} );
 		}
@@ -1053,6 +1062,12 @@ const TriviaApp = () => {
 			const savedState = loadQuizState( settings.storageKey );
 			if ( savedState && savedState.questions ) {
 				setQuestions( savedState.questions );
+				// States saved before category and difficulty were stored
+				// leave them null, so the quiz is not recorded on the leaderboard.
+				setQuizMeta( {
+					category: savedState.category || null,
+					difficulty: savedState.difficulty || null,
+				} );
 				setResumeState( savedState );
 				setScreen( 'quiz' );
 				return;
@@ -1118,6 +1133,8 @@ const TriviaApp = () => {
 					onComplete={ handleComplete }
 					onRestart={ handleRestart }
 					resumeState={ resumeState }
+					category={ quizMeta.category }
+					difficulty={ quizMeta.difficulty }
 				/>
 			) }
 			{ screen === 'results' && (
