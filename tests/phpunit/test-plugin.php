@@ -169,28 +169,115 @@ class Plugin_Test extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A category with fewer questions than a full pool still gets a quiz
+	 * Build a fake Open Trivia DB api_count.php reply
+	 *
+	 * @param int $count Questions at every difficulty.
+	 * @return array
+	 */
+	private function fake_count_reply( $count ) {
+		return array(
+			'headers'  => array(),
+			'body'     => wp_json_encode(
+				array(
+					'category_id'             => 20,
+					'category_question_count' => array(
+						'total_question_count'        => $count * 3,
+						'total_easy_question_count'   => $count,
+						'total_medium_question_count' => $count,
+						'total_hard_question_count'   => $count,
+					),
+				)
+			),
+			'response' => array(
+				'code'    => 200,
+				'message' => 'OK',
+			),
+			'cookies'  => array(),
+		);
+	}
+
+	/**
+	 * Build fake multiple-choice results
+	 *
+	 * @param int    $amount     Number of questions.
+	 * @param string $difficulty Difficulty.
+	 * @return array
+	 */
+	private function fake_results( $amount, $difficulty ) {
+		$results = array();
+		for ( $i = 0; $i < $amount; $i++ ) {
+			$results[] = array(
+				'question'          => 'Question ' . $i,
+				'correct_answer'    => 'Right',
+				'incorrect_answers' => array( 'Wrong 1', 'Wrong 2', 'Wrong 3' ),
+				'difficulty'        => $difficulty,
+			);
+		}
+		return $results;
+	}
+
+	/**
+	 * A category with fewer questions than a full pool caches the most it has
+	 *
+	 * So Play Again still draws a new selection instead of reshuffling one quiz.
+	 */
+	public function test_small_category_caches_largest_pool_it_can_fill() {
+		$requested_urls = array();
+		$fake_api       = function ( $pre, $args, $url ) use ( &$requested_urls ) {
+			$requested_urls[] = $url;
+			if ( false !== strpos( $url, 'api_count.php' ) ) {
+				return $this->fake_count_reply( 30 );
+			}
+			parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
+			if ( (int) $query['amount'] > 30 ) {
+				return $this->fake_api_reply( array(), 1 );
+			}
+			return $this->fake_api_reply( $this->fake_results( (int) $query['amount'], 'easy' ) );
+		};
+		add_filter( 'pre_http_request', $fake_api, 10, 3 );
+		add_filter( 'trivia_challenge_rate_limit_wait', '__return_zero' );
+
+		$first  = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'mythology', 'easy', 10 ) )->get_data();
+		$second = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'mythology', 'easy', 10 ) )->get_data();
+
+		// Once the pool expires, the next fetch goes straight to the size that worked.
+		delete_transient( 'trivia_challenge_pool_' . md5( 'mythology' . 'easy' ) );
+		$third = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'mythology', 'easy', 10 ) )->get_data();
+
+		remove_filter( 'trivia_challenge_rate_limit_wait', '__return_zero' );
+		remove_filter( 'pre_http_request', $fake_api, 10 );
+
+		$this->assertCount( 10, $first['data'] );
+		$this->assertCount( 10, $second['data'] );
+		$this->assertCount( 10, $third['data'] );
+		$this->assertTrue( $second['cached'] );
+		$this->assertCount( 30, get_transient( 'trivia_challenge_pool_' . md5( 'mythology' . 'easy' ) ) );
+		$this->assertNotSame( wp_list_pluck( $first['data'], 'q' ), wp_list_pluck( $second['data'], 'q' ) );
+		$this->assertCount( 4, $requested_urls );
+		$this->assertStringContainsString( 'amount=50', $requested_urls[0] );
+		$this->assertStringContainsString( 'api_count.php?category=20', $requested_urls[1] );
+		$this->assertStringContainsString( 'amount=30', $requested_urls[2] );
+		$this->assertStringContainsString( 'amount=30', $requested_urls[3] );
+	}
+
+	/**
+	 * A small category still gets a quiz when its question count is unknown
 	 */
 	public function test_small_category_falls_back_to_quiz_size() {
 		$requested_urls = array();
 		$fake_api       = function ( $pre, $args, $url ) use ( &$requested_urls ) {
 			$requested_urls[] = $url;
+			if ( false !== strpos( $url, 'api_count.php' ) ) {
+				return new WP_Error( 'http_request_failed', 'Count unavailable' );
+			}
 			parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
 			if ( (int) $query['amount'] > 20 ) {
 				return $this->fake_api_reply( array(), 1 );
 			}
-			$results = array();
-			for ( $i = 0; $i < (int) $query['amount']; $i++ ) {
-				$results[] = array(
-					'question'          => 'Question ' . $i,
-					'correct_answer'    => 'Right',
-					'incorrect_answers' => array( 'Wrong 1', 'Wrong 2', 'Wrong 3' ),
-					'difficulty'        => 'easy',
-				);
-			}
-			return $this->fake_api_reply( $results );
+			return $this->fake_api_reply( $this->fake_results( (int) $query['amount'], 'easy' ) );
 		};
 		add_filter( 'pre_http_request', $fake_api, 10, 3 );
+		add_filter( 'trivia_challenge_rate_limit_wait', '__return_zero' );
 
 		$first = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'mythology', 'easy', 10 ) )->get_data();
 
@@ -198,14 +285,16 @@ class Plugin_Test extends WP_UnitTestCase {
 		delete_transient( 'trivia_challenge_pool_' . md5( 'mythology' . 'easy' ) );
 		$second = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'mythology', 'easy', 10 ) )->get_data();
 
+		remove_filter( 'trivia_challenge_rate_limit_wait', '__return_zero' );
 		remove_filter( 'pre_http_request', $fake_api, 10 );
 
 		$this->assertCount( 10, $first['data'] );
 		$this->assertCount( 10, $second['data'] );
-		$this->assertCount( 3, $requested_urls );
+		$this->assertCount( 4, $requested_urls );
 		$this->assertStringContainsString( 'amount=50', $requested_urls[0] );
-		$this->assertStringContainsString( 'amount=10', $requested_urls[1] );
+		$this->assertStringContainsString( 'api_count.php', $requested_urls[1] );
 		$this->assertStringContainsString( 'amount=10', $requested_urls[2] );
+		$this->assertStringContainsString( 'amount=10', $requested_urls[3] );
 	}
 
 	/**
@@ -214,25 +303,19 @@ class Plugin_Test extends WP_UnitTestCase {
 	public function test_small_category_retries_after_rate_limit() {
 		$requested_urls = array();
 		$fake_api       = function ( $pre, $args, $url ) use ( &$requested_urls ) {
+			if ( false !== strpos( $url, 'api_count.php' ) ) {
+				return $this->fake_count_reply( 12 );
+			}
 			$requested_urls[] = $url;
 			parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
-			if ( (int) $query['amount'] > 20 ) {
+			if ( (int) $query['amount'] > 12 ) {
 				return $this->fake_api_reply( array(), 1 );
 			}
 			// The call right after the probe is refused, as Open Trivia DB does within 5 seconds.
 			if ( 2 === count( $requested_urls ) ) {
 				return $this->fake_api_reply( array(), 5 );
 			}
-			$results = array();
-			for ( $i = 0; $i < (int) $query['amount']; $i++ ) {
-				$results[] = array(
-					'question'          => 'Question ' . $i,
-					'correct_answer'    => 'Right',
-					'incorrect_answers' => array( 'Wrong 1', 'Wrong 2', 'Wrong 3' ),
-					'difficulty'        => 'medium',
-				);
-			}
-			return $this->fake_api_reply( $results );
+			return $this->fake_api_reply( $this->fake_results( (int) $query['amount'], 'medium' ) );
 		};
 		add_filter( 'pre_http_request', $fake_api, 10, 3 );
 		add_filter( 'trivia_challenge_rate_limit_wait', '__return_zero' );
@@ -246,8 +329,8 @@ class Plugin_Test extends WP_UnitTestCase {
 		$this->assertCount( 10, $response->get_data()['data'] );
 		$this->assertCount( 3, $requested_urls );
 		$this->assertStringContainsString( 'amount=50', $requested_urls[0] );
-		$this->assertStringContainsString( 'amount=10', $requested_urls[1] );
-		$this->assertStringContainsString( 'amount=10', $requested_urls[2] );
+		$this->assertStringContainsString( 'amount=12', $requested_urls[1] );
+		$this->assertStringContainsString( 'amount=12', $requested_urls[2] );
 	}
 
 	/**

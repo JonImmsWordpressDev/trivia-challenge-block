@@ -26,6 +26,13 @@ class Trivia_Challenge_API {
 	const API_BASE_URL = 'https://opentdb.com/api.php';
 
 	/**
+	 * Open Trivia DB question count URL
+	 *
+	 * @var string
+	 */
+	const API_COUNT_URL = 'https://opentdb.com/api_count.php';
+
+	/**
 	 * Category mapping
 	 *
 	 * @var array
@@ -187,8 +194,9 @@ class Trivia_Challenge_API {
 	 * Fetch a question pool for a category and difficulty
 	 *
 	 * Asks for a full pool first. Some category and difficulty pairs have fewer
-	 * questions than that, so Open Trivia DB answers "not enough results"; those
-	 * pairs are remembered for a week and fetched at the size the quiz needs.
+	 * questions than that, so Open Trivia DB answers "not enough results"; for
+	 * those pairs the largest pool they can fill is fetched instead, and that size
+	 * is remembered for a week so later fetches go straight to it.
 	 *
 	 * @param string $category   Category.
 	 * @param string $difficulty Difficulty.
@@ -200,32 +208,126 @@ class Trivia_Challenge_API {
 		// from, capped at the Open Trivia DB limit of 50.
 		$small_size = 'hard' === $difficulty ? min( self::POOL_SIZE, max( 15, $amount + 5 ) ) : $amount;
 		$small_key  = 'trivia_challenge_small_' . md5( $category . $difficulty );
+		$known_size = get_transient( $small_key );
 
-		if ( false === get_transient( $small_key ) ) {
-			$pool = self::fetch_from_api( $category, $difficulty, self::POOL_SIZE );
+		if ( false !== $known_size ) {
+			// Older versions stored 1 here, which means the quiz size.
+			$size = max( $small_size, (int) $known_size );
+			$pool = self::fetch_from_api( $category, $difficulty, $size );
 
-			if ( ! is_wp_error( $pool ) || 'not_enough_questions' !== $pool->get_error_code() ) {
-				return $pool;
-			}
-
-			set_transient( $small_key, 1, WEEK_IN_SECONDS );
-
-			// The probe just used up Open Trivia DB's one request per 5 seconds, so
-			// an immediate retry is refused. Wait once and try again.
-			$pool = self::fetch_from_api( $category, $difficulty, $small_size );
-
-			if ( is_wp_error( $pool ) && 'rate_limited' === $pool->get_error_code() ) {
-				$wait = (int) apply_filters( 'trivia_challenge_rate_limit_wait', self::RATE_LIMIT_WAIT );
-				if ( $wait > 0 ) {
-					sleep( $wait );
-				}
-				$pool = self::fetch_from_api( $category, $difficulty, $small_size );
+			if ( $size > $small_size && is_wp_error( $pool ) && 'not_enough_questions' === $pool->get_error_code() ) {
+				delete_transient( $small_key );
+				$pool = self::fetch_with_retry( $category, $difficulty, $small_size );
 			}
 
 			return $pool;
 		}
 
-		return self::fetch_from_api( $category, $difficulty, $small_size );
+		$pool = self::fetch_from_api( $category, $difficulty, self::POOL_SIZE );
+
+		if ( ! is_wp_error( $pool ) || 'not_enough_questions' !== $pool->get_error_code() ) {
+			return $pool;
+		}
+
+		// Try the most questions the pair has, then half that (the count includes
+		// true/false questions, which the quiz does not use), then the quiz size.
+		// A size of 50 or more already failed as the probe, so it is skipped.
+		$available = self::count_available( $category, $difficulty );
+		$sizes     = array_unique(
+			array_filter(
+				array_map(
+					function ( $size ) {
+						return $size < self::POOL_SIZE ? $size : 0;
+					},
+					array( $available, intdiv( $available, 2 ) )
+				),
+				function ( $size ) use ( $small_size ) {
+					return $size > $small_size;
+				}
+			)
+		);
+		$sizes[]   = $small_size;
+
+		foreach ( $sizes as $size ) {
+			$pool = self::fetch_with_retry( $category, $difficulty, $size );
+
+			if ( ! is_wp_error( $pool ) ) {
+				set_transient( $small_key, $size, WEEK_IN_SECONDS );
+				return $pool;
+			}
+
+			if ( 'not_enough_questions' !== $pool->get_error_code() ) {
+				return $pool;
+			}
+		}
+
+		set_transient( $small_key, $small_size, WEEK_IN_SECONDS );
+
+		return $pool;
+	}
+
+	/**
+	 * Fetch questions, waiting out Open Trivia DB's rate limit once if refused
+	 *
+	 * Used right after another request, which used up Open Trivia DB's one
+	 * request per 5 seconds, so an immediate call is usually refused.
+	 *
+	 * @param string $category   Category.
+	 * @param string $difficulty Difficulty.
+	 * @param int    $amount     Number of questions to request.
+	 * @return array|WP_Error
+	 */
+	private static function fetch_with_retry( $category, $difficulty, $amount ) {
+		$pool = self::fetch_from_api( $category, $difficulty, $amount );
+
+		if ( is_wp_error( $pool ) && 'rate_limited' === $pool->get_error_code() ) {
+			$wait = (int) apply_filters( 'trivia_challenge_rate_limit_wait', self::RATE_LIMIT_WAIT );
+			if ( $wait > 0 ) {
+				sleep( $wait );
+			}
+			$pool = self::fetch_from_api( $category, $difficulty, $amount );
+		}
+
+		return $pool;
+	}
+
+	/**
+	 * Count the questions Open Trivia DB has for a category and difficulty
+	 *
+	 * The count covers every question type, so it is an upper bound for the
+	 * multiple-choice questions the quiz uses. Returns 0 when unknown.
+	 *
+	 * @param string $category   Category.
+	 * @param string $difficulty Difficulty.
+	 * @return int
+	 */
+	private static function count_available( $category, $difficulty ) {
+		if ( ! self::CATEGORY_MAP[ $category ] ) {
+			return 0;
+		}
+
+		$response = wp_remote_get(
+			self::API_COUNT_URL . '?category=' . self::CATEGORY_MAP[ $category ],
+			array(
+				'timeout' => 15,
+				'headers' => array(
+					'Accept' => 'application/json',
+				),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return 0;
+		}
+
+		$data  = json_decode( wp_remote_retrieve_body( $response ), true );
+		$field = 'any' === $difficulty ? 'total_question_count' : 'total_' . $difficulty . '_question_count';
+
+		if ( ! is_array( $data ) || ! isset( $data['category_question_count'][ $field ] ) ) {
+			return 0;
+		}
+
+		return absint( $data['category_question_count'][ $field ] );
 	}
 
 	/**
