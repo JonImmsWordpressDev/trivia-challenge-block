@@ -231,7 +231,9 @@ const saveLeaderboard = ( leaderboard ) => {
 	}
 };
 
-const updateLeaderboard = ( category, score, total, difficulty ) => {
+const updateLeaderboard = ( category, rawScore, total, difficulty ) => {
+	// A score above the question count is never a real result.
+	const score = Math.min( rawScore, total );
 	const leaderboard = loadLeaderboard();
 	const existing = leaderboard[ category ];
 
@@ -586,6 +588,35 @@ const SetupScreen = ( { onStart } ) => {
 };
 
 /**
+ * Whether a saved state holds an answered question that can be shown again.
+ *
+ * @param {Object|null} state    The saved quiz state.
+ * @param {Object}      question The question the state points at.
+ * @return {boolean} True when the answered question can be restored.
+ */
+const isResumableAnswer = ( state, question ) => {
+	if ( ! state || ! state.answered || ! question ) {
+		return false;
+	}
+	const saved = state.shuffledAnswers;
+	if (
+		! Array.isArray( saved ) ||
+		saved.length !== question.a.length ||
+		! saved.every(
+			( item ) => item && question.a[ item.originalIndex ] === item.answer
+		)
+	) {
+		return false;
+	}
+	return (
+		state.selectedAnswer === -1 ||
+		( Number.isInteger( state.selectedAnswer ) &&
+			state.selectedAnswer >= 0 &&
+			state.selectedAnswer < saved.length )
+	);
+};
+
+/**
  * Quiz Screen Component
  */
 const QuizScreen = ( {
@@ -597,16 +628,28 @@ const QuizScreen = ( {
 	difficulty,
 } ) => {
 	const settings = useSettings();
-	const [ currentQuestionIndex, setCurrentQuestionIndex ] = useState(
-		resumeState?.currentQuestionIndex || 0
+	const initialIndex = resumeState?.currentQuestionIndex || 0;
+	// A quiz saved right after an answer resumes on that question, answered,
+	// so it cannot be scored twice. States saved without these fields resume
+	// on a fresh question as before.
+	const resumedAnswer = useRef(
+		isResumableAnswer( resumeState, questions[ initialIndex ] )
+			? resumeState
+			: null
 	);
+	const [ currentQuestionIndex, setCurrentQuestionIndex ] =
+		useState( initialIndex );
 	const [ score, setScore ] = useState( resumeState?.score || 0 );
 	const [ correctAnswers, setCorrectAnswers ] = useState(
 		resumeState?.correctAnswers || 0
 	);
-	const [ answered, setAnswered ] = useState( false );
-	const [ selectedAnswer, setSelectedAnswer ] = useState( null );
-	const [ shuffledAnswers, setShuffledAnswers ] = useState( [] );
+	const [ answered, setAnswered ] = useState( !! resumedAnswer.current );
+	const [ selectedAnswer, setSelectedAnswer ] = useState(
+		resumedAnswer.current ? resumedAnswer.current.selectedAnswer : null
+	);
+	const [ shuffledAnswers, setShuffledAnswers ] = useState(
+		resumedAnswer.current ? resumedAnswer.current.shuffledAnswers : []
+	);
 	const [ timeLeft, setTimeLeft ] = useState( settings.timerDuration );
 	const [ streak, setStreak ] = useState( resumeState?.streak || 0 );
 	const [ scoreAnimating, setScoreAnimating ] = useState( false );
@@ -640,6 +683,10 @@ const QuizScreen = ( {
 
 	// Shuffle answers when question changes
 	useEffect( () => {
+		if ( resumedAnswer.current ) {
+			resumedAnswer.current = null;
+			return;
+		}
 		const shuffled = currentQuestion.a.map( ( answer, index ) => ( {
 			answer,
 			originalIndex: index,
@@ -659,12 +706,23 @@ const QuizScreen = ( {
 				score,
 				correctAnswers,
 				streak,
+				answered,
+				selectedAnswer,
+				shuffledAnswers,
 				category,
 				difficulty,
 				timestamp: Date.now(),
 			} );
 		}
-	}, [ currentQuestionIndex, score, correctAnswers, streak ] );
+	}, [
+		currentQuestionIndex,
+		score,
+		correctAnswers,
+		streak,
+		answered,
+		selectedAnswer,
+		shuffledAnswers,
+	] );
 
 	const handleTimeout = () => {
 		setAnswered( true );
