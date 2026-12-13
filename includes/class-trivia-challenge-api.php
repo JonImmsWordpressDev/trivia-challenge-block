@@ -66,6 +66,13 @@ class Trivia_Challenge_API {
 	const RATE_LIMIT_WAIT = 5;
 
 	/**
+	 * Option holding the cache generation, which clear_cache() bumps.
+	 *
+	 * @var string
+	 */
+	const CACHE_GEN_OPTION = 'trivia_challenge_cache_gen';
+
+	/**
 	 * Initialize the API handler
 	 */
 	public static function init() {
@@ -163,7 +170,7 @@ class Trivia_Challenge_API {
 		$difficulty = $request->get_param( 'difficulty' );
 		$amount     = $request->get_param( 'amount' );
 
-		$cache_key = 'trivia_challenge_pool_' . md5( $category . $difficulty );
+		$cache_key = self::cache_key( 'pool', $category, $difficulty );
 		$pool      = get_transient( $cache_key );
 		$cached    = is_array( $pool ) && count( $pool ) >= $amount;
 
@@ -207,7 +214,7 @@ class Trivia_Challenge_API {
 		// Hard mode fetches extra so the long-question filter has some to choose
 		// from, capped at the Open Trivia DB limit of 50.
 		$small_size = 'hard' === $difficulty ? min( self::POOL_SIZE, max( 15, $amount + 5 ) ) : $amount;
-		$small_key  = 'trivia_challenge_small_' . md5( $category . $difficulty );
+		$small_key  = self::cache_key( 'small', $category, $difficulty );
 		$known_size = get_transient( $small_key );
 
 		if ( false !== $known_size ) {
@@ -450,12 +457,37 @@ class Trivia_Challenge_API {
 	}
 
 	/**
+	 * Transient name for a category and difficulty in the current cache generation
+	 *
+	 * Generation 0 (never cleared) keeps the original names, so existing pools
+	 * stay valid after an update.
+	 *
+	 * @param string $type       'pool' or 'small'.
+	 * @param string $category   Category.
+	 * @param string $difficulty Difficulty.
+	 * @return string
+	 */
+	private static function cache_key( $type, $category, $difficulty ) {
+		$generation = absint( get_option( self::CACHE_GEN_OPTION, 0 ) );
+		$key        = 'trivia_challenge_' . $type . '_' . md5( $category . $difficulty );
+
+		return $generation ? $key . '_' . $generation : $key;
+	}
+
+	/**
 	 * Clear API cache
+	 *
+	 * With a persistent object cache, transients never reach the options table,
+	 * so the delete below finds nothing there. Bumping the cache generation
+	 * moves every pool to a new transient name instead; the old entries are
+	 * never read again and expire on their own.
 	 *
 	 * @return WP_REST_Response
 	 */
 	public static function clear_cache() {
 		global $wpdb;
+
+		update_option( self::CACHE_GEN_OPTION, absint( get_option( self::CACHE_GEN_OPTION, 0 ) ) + 1 );
 
 		$wpdb->query(
 			$wpdb->prepare(
