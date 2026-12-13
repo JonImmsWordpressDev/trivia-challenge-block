@@ -46,7 +46,7 @@ class Trivia_Challenge_CLI {
 	 * : Category to test (default: mixed)
 	 *
 	 * [--difficulty=<difficulty>]
-	 * : Difficulty to test (default: medium)
+	 * : Difficulty to test: easy, medium, hard or any (default: medium)
 	 *
 	 * ## EXAMPLES
 	 *
@@ -60,9 +60,29 @@ class Trivia_Challenge_CLI {
 		$category   = isset( $assoc_args['category'] ) ? $assoc_args['category'] : 'mixed';
 		$difficulty = isset( $assoc_args['difficulty'] ) ? $assoc_args['difficulty'] : 'medium';
 
+		if ( ! Trivia_Challenge_API::validate_category( $category ) ) {
+			\WP_CLI::error( sprintf( 'Unknown category "%s". Valid categories: %s', $category, implode( ', ', array_keys( Trivia_Challenge_API::CATEGORY_MAP ) ) ) );
+			return;
+		}
+
+		if ( ! Trivia_Challenge_API::validate_difficulty( $difficulty ) ) {
+			\WP_CLI::error( sprintf( 'Unknown difficulty "%s". Valid difficulties: easy, medium, hard, any', $difficulty ) );
+			return;
+		}
+
 		\WP_CLI::log( sprintf( 'Testing API with category: %s, difficulty: %s', $category, $difficulty ) );
 
-		$url      = 'https://opentdb.com/api.php?amount=1&type=multiple';
+		// Same URL shape as Trivia_Challenge_API::fetch_from_api().
+		$url = Trivia_Challenge_API::API_BASE_URL . '?amount=1&type=multiple';
+
+		if ( Trivia_Challenge_API::CATEGORY_MAP[ $category ] ) {
+			$url .= '&category=' . Trivia_Challenge_API::CATEGORY_MAP[ $category ];
+		}
+
+		if ( 'any' !== $difficulty ) {
+			$url .= '&difficulty=' . $difficulty;
+		}
+
 		$response = wp_remote_get( $url, array( 'timeout' => 10 ) );
 
 		if ( is_wp_error( $response ) ) {
@@ -76,6 +96,12 @@ class Trivia_Challenge_CLI {
 
 		if ( 200 !== $code ) {
 			\WP_CLI::error( sprintf( 'API returned status code: %d', $code ) );
+			return;
+		}
+
+		// Open Trivia DB response code 1: not enough questions for this category and difficulty.
+		if ( is_array( $data ) && isset( $data['response_code'] ) && 1 === $data['response_code'] ) {
+			\WP_CLI::error( sprintf( 'Open Trivia DB has no questions for category: %s, difficulty: %s', $category, $difficulty ) );
 			return;
 		}
 
