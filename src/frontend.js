@@ -1138,7 +1138,10 @@ const TriviaApp = () => {
 			settings.questionsPerQuiz
 		);
 
+		let isOffline = false;
+
 		if ( ! fetchedQuestions || fetchedQuestions.length === 0 ) {
+			isOffline = true;
 			const fallback =
 				fallbackQuestions[ category ] || fallbackQuestions.mixed;
 			fetchedQuestions = shuffleArray( [ ...fallback ] ).slice(
@@ -1154,7 +1157,14 @@ const TriviaApp = () => {
 		}
 
 		setQuestions( fetchedQuestions );
-		setQuizMeta( { category, difficulty } );
+		// The offline set is a few easy questions per category, so a score on
+		// it is not comparable. A null category keeps it off the leaderboard,
+		// and is saved with the quiz so a resumed offline quiz stays off too.
+		setQuizMeta(
+			isOffline
+				? { category: null, difficulty: null }
+				: { category, difficulty }
+		);
 		setResumeState( null );
 		setScreen( 'quiz' );
 	};
