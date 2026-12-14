@@ -493,4 +493,33 @@ class Plugin_Test extends WP_UnitTestCase {
 
 		$this->assertSame( 24 * HOUR_IN_SECONDS, $duration );
 	}
+
+	/**
+	 * Clear Cache makes the next request fetch a fresh pool, even when
+	 * transients live in a persistent object cache instead of wp_options
+	 */
+	public function test_clear_cache_with_object_cache_fetches_fresh_pool() {
+		$requests = 0;
+		$fake_api = function () use ( &$requests ) {
+			$requests++;
+			return $this->fake_api_reply( $this->fake_results( 50, 'easy' ) );
+		};
+		add_filter( 'pre_http_request', $fake_api );
+		$was_external = wp_using_ext_object_cache( true );
+
+		$first = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'history', 'easy', 10 ) )->get_data();
+		$clear = \TriviaChallenge\Trivia_Challenge_API::clear_cache()->get_data();
+		$after = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'history', 'easy', 10 ) )->get_data();
+		$again = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'history', 'easy', 10 ) )->get_data();
+
+		wp_using_ext_object_cache( $was_external );
+		remove_filter( 'pre_http_request', $fake_api );
+		delete_option( 'trivia_challenge_cache_gen' );
+
+		$this->assertFalse( $first['cached'] );
+		$this->assertTrue( $clear['success'] );
+		$this->assertFalse( $after['cached'] );
+		$this->assertTrue( $again['cached'] );
+		$this->assertSame( 2, $requests );
+	}
 }

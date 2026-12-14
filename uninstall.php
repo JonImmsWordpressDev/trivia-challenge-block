@@ -21,6 +21,7 @@ function trivia_challenge_delete_options() {
 	delete_option( 'trivia_challenge_settings' );
 	delete_option( 'trivia_challenge_version' );
 	delete_option( 'trivia_challenge_api_key' );
+	delete_option( 'trivia_challenge_cache_gen' );
 
 	// For multisite installations.
 	delete_site_option( 'trivia_challenge_settings' );
