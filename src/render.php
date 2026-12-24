@@ -28,7 +28,6 @@ wp_localize_script(
 	'triviaChallengeSettings',
 	array(
 		'apiUrl'    => rest_url( 'trivia-challenge/v1/' ),
-		'nonce'     => wp_create_nonce( 'wp_rest' ),
 		'pluginUrl' => TRIVIA_CHALLENGE_BLOCK_URL,
 	)
 );

@@ -17,7 +17,6 @@ import { __ } from '@wordpress/i18n';
 const getSettings = () => {
 	return {
 		apiUrl: '/wp-json/trivia-challenge/v1/',
-		nonce: '',
 		defaultCategory: 'mixed',
 		defaultDifficulty: 'medium',
 		questionsPerQuiz: 10,
@@ -332,11 +331,8 @@ const fetchTriviaQuestions = async (
 		url.searchParams.append( 'difficulty', difficulty );
 		url.searchParams.append( 'amount', amount );
 
-		const response = await fetch( url.toString(), {
-			headers: {
-				'X-WP-Nonce': settings.nonce,
-			},
-		} );
+		// No X-WP-Nonce: the route is public, and an expired nonce from a cached page gets a 403.
+		const response = await fetch( url.toString() );
 
 		if ( ! response.ok ) {
 			throw new Error( 'API request failed' );
