@@ -613,6 +613,25 @@ const isResumableAnswer = ( state, question ) => {
 };
 
 /**
+ * Seconds left on a resumed, unanswered question.
+ *
+ * The timer keeps running while the page is closed, so reloading cannot
+ * reset it. States saved without a start time resume with the full timer.
+ *
+ * @param {Object|null} state    The saved quiz state.
+ * @param {number}      duration The timer duration in seconds.
+ * @param {number}      now      The current time in milliseconds.
+ * @return {number|null} Seconds left (0 when time is up), or null to start the full timer.
+ */
+const resumedTimeLeft = ( state, duration, now ) => {
+	if ( ! state || ! Number.isFinite( state.questionStartedAt ) ) {
+		return null;
+	}
+	const elapsed = Math.floor( ( now - state.questionStartedAt ) / 1000 );
+	return Math.min( duration, Math.max( 0, duration - elapsed ) );
+};
+
+/**
  * Quiz Screen Component
  */
 const QuizScreen = ( {
@@ -646,7 +665,22 @@ const QuizScreen = ( {
 	const [ shuffledAnswers, setShuffledAnswers ] = useState(
 		resumedAnswer.current ? resumedAnswer.current.shuffledAnswers : []
 	);
-	const [ timeLeft, setTimeLeft ] = useState( settings.timerDuration );
+	// An unanswered question resumes with the time it had left.
+	const resumedTime = useRef(
+		resumeState && ! resumedAnswer.current && settings.showTimer
+			? resumedTimeLeft( resumeState, settings.timerDuration, Date.now() )
+			: null
+	);
+	const questionStartedAt = useRef(
+		Number.isFinite( resumeState?.questionStartedAt )
+			? resumeState.questionStartedAt
+			: null
+	);
+	const [ timeLeft, setTimeLeft ] = useState(
+		resumedTime.current !== null
+			? resumedTime.current
+			: settings.timerDuration
+	);
 	const [ streak, setStreak ] = useState( resumeState?.streak || 0 );
 	const [ scoreAnimating, setScoreAnimating ] = useState( false );
 	const [ streakAnimating, setStreakAnimating ] = useState( false );
@@ -690,6 +724,16 @@ const QuizScreen = ( {
 		setShuffledAnswers( shuffleArray( shuffled ) );
 		setAnswered( false );
 		setSelectedAnswer( null );
+		if ( resumedTime.current !== null ) {
+			const left = resumedTime.current;
+			resumedTime.current = null;
+			setTimeLeft( left );
+			if ( left === 0 ) {
+				handleTimeout();
+			}
+			return;
+		}
+		questionStartedAt.current = Date.now();
 		setTimeLeft( settings.timerDuration );
 	}, [ currentQuestionIndex ] );
 
@@ -707,6 +751,7 @@ const QuizScreen = ( {
 				shuffledAnswers,
 				category,
 				difficulty,
+				questionStartedAt: questionStartedAt.current,
 				timestamp: Date.now(),
 			} );
 		}
