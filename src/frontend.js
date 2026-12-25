@@ -402,12 +402,12 @@ const SetupScreen = ( { onStart } ) => {
 	return (
 		<div
 			className="trivia-setup"
-			role="main"
+			role="region"
 			aria-labelledby="trivia-title"
 		>
-			<h1 id="trivia-title" className="trivia-title">
+			<h2 id="trivia-title" className="trivia-title">
 				{ __( 'Trivia Challenge', 'trivia-challenge-block' ) }
-			</h1>
+			</h2>
 			<p className="trivia-subtitle">
 				{ __(
 					'Test your knowledge with questions from around the world!',
@@ -845,7 +845,7 @@ const QuizScreen = ( {
 	return (
 		<div
 			className="trivia-quiz"
-			role="main"
+			role="region"
 			aria-labelledby="current-question"
 		>
 			{ /* Progress bar */ }
@@ -1092,7 +1092,7 @@ const ResultsScreen = ( { correctAnswers, totalQuestions, onRestart, category, d
 	return (
 		<div
 			className="trivia-results"
-			role="main"
+			role="region"
 			aria-labelledby="results-heading"
 		>
 			<h2 id="results-heading">
