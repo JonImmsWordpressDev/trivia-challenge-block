@@ -21,7 +21,7 @@
 	"author": "Jon Imms",
 	"license": "GPL-2.0+",
 	"devDependencies": {
-		"@wordpress/scripts": "^31.0.0"
+		"@wordpress/scripts": "^38.0.1"
 	},
 	"dependencies": {
 		"@wordpress/block-editor": "^15.8.0",
