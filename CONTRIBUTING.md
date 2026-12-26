@@ -21,7 +21,7 @@ This project adheres to a code of conduct. By participating, you are expected to
 
 ### Prerequisites
 
-- Node.js 16.x or higher
+- Node.js 22.22.2 or higher (or 24.15 or higher; required by @wordpress/scripts 38)
 - npm 8.x or higher
 - PHP 7.4 or higher
 - WordPress 6.0 or higher

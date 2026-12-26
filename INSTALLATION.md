@@ -201,7 +201,7 @@ trivia-challenge-block/
 
 If you get errors when running `npm install` or `npm run build`:
 
-1. Make sure you have Node.js 14+ installed:
+1. Make sure you have Node.js 22.22.2+ (or 24.15+) installed:
    ```bash
    node --version
    ```
