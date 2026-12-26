@@ -220,7 +220,7 @@ class Trivia_Challenge_API {
 		if ( false !== $known_size ) {
 			// Older versions stored 1 here, which means the quiz size.
 			$size = max( $small_size, (int) $known_size );
-			$pool = self::fetch_from_api( $category, $difficulty, $size );
+			$pool = self::fetch_with_retry( $category, $difficulty, $size );
 
 			if ( $size > $small_size && is_wp_error( $pool ) && 'not_enough_questions' === $pool->get_error_code() ) {
 				delete_transient( $small_key );
@@ -230,7 +230,7 @@ class Trivia_Challenge_API {
 			return $pool;
 		}
 
-		$pool = self::fetch_from_api( $category, $difficulty, self::POOL_SIZE );
+		$pool = self::fetch_with_retry( $category, $difficulty, self::POOL_SIZE );
 
 		if ( ! is_wp_error( $pool ) || 'not_enough_questions' !== $pool->get_error_code() ) {
 			return $pool;
@@ -276,8 +276,9 @@ class Trivia_Challenge_API {
 	/**
 	 * Fetch questions, waiting out Open Trivia DB's rate limit once if refused
 	 *
-	 * Used right after another request, which used up Open Trivia DB's one
-	 * request per 5 seconds, so an immediate call is usually refused.
+	 * Open Trivia DB serves one request per IP every 5 seconds, so a call right
+	 * after another one (the probe before a smaller pool, or another visitor's
+	 * quiz on a different category) is usually refused.
 	 *
 	 * @param string $category   Category.
 	 * @param string $difficulty Difficulty.

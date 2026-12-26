@@ -334,6 +334,64 @@ class Plugin_Test extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A cold pool fetched inside Open Trivia DB's rate limit waits and retries once
+	 */
+	public function test_full_pool_retries_after_rate_limit() {
+		$requested_urls = array();
+		$fake_api       = function ( $pre, $args, $url ) use ( &$requested_urls ) {
+			$requested_urls[] = $url;
+			// The first request is refused, as when another quiz fetched less than 5 seconds ago.
+			if ( 1 === count( $requested_urls ) ) {
+				return $this->fake_api_reply( array(), 5 );
+			}
+			return $this->fake_api_reply( $this->fake_results( 50, 'medium' ) );
+		};
+		add_filter( 'pre_http_request', $fake_api, 10, 3 );
+		add_filter( 'trivia_challenge_rate_limit_wait', '__return_zero' );
+
+		$response = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'history', 'medium', 10 ) );
+
+		remove_filter( 'trivia_challenge_rate_limit_wait', '__return_zero' );
+		remove_filter( 'pre_http_request', $fake_api, 10 );
+
+		$this->assertInstanceOf( WP_REST_Response::class, $response );
+		$this->assertCount( 10, $response->get_data()['data'] );
+		$this->assertCount( 2, $requested_urls );
+		$this->assertStringContainsString( 'amount=50', $requested_urls[0] );
+		$this->assertStringContainsString( 'amount=50', $requested_urls[1] );
+	}
+
+	/**
+	 * A category with a remembered pool size also retries once when rate limited
+	 */
+	public function test_known_size_pool_retries_after_rate_limit() {
+		// As a previous fetch would leave it: this pair fills at most 12 questions.
+		set_transient( 'trivia_challenge_small_' . md5( 'geographymedium' ), 12, WEEK_IN_SECONDS );
+
+		$requested_urls = array();
+		$fake_api       = function ( $pre, $args, $url ) use ( &$requested_urls ) {
+			$requested_urls[] = $url;
+			if ( 1 === count( $requested_urls ) ) {
+				return $this->fake_api_reply( array(), 5 );
+			}
+			return $this->fake_api_reply( $this->fake_results( 12, 'medium' ) );
+		};
+		add_filter( 'pre_http_request', $fake_api, 10, 3 );
+		add_filter( 'trivia_challenge_rate_limit_wait', '__return_zero' );
+
+		$response = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'geography', 'medium', 10 ) );
+
+		remove_filter( 'trivia_challenge_rate_limit_wait', '__return_zero' );
+		remove_filter( 'pre_http_request', $fake_api, 10 );
+
+		$this->assertInstanceOf( WP_REST_Response::class, $response );
+		$this->assertCount( 10, $response->get_data()['data'] );
+		$this->assertCount( 2, $requested_urls );
+		$this->assertStringContainsString( 'amount=12', $requested_urls[0] );
+		$this->assertStringContainsString( 'amount=12', $requested_urls[1] );
+	}
+
+	/**
 	 * Two blocks on one page each render their own settings, with no shared id
 	 */
 	public function test_each_block_renders_its_own_settings() {
