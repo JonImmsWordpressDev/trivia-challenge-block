@@ -34,9 +34,20 @@ const getSettings = () => {
 const SettingsContext = createContext( {
 	...getSettings(),
 	storageKey: 'trivia_challenge_state',
+	idSuffix: '',
 } );
 
 const useSettings = () => useContext( SettingsContext );
+
+/**
+ * Element ids are suffixed per block, so two quizzes on a page never share one
+ * and each label and aria-labelledby points inside its own quiz.
+ *
+ * @param {Object} settings The block's settings from SettingsContext.
+ * @param {string} name     The base id.
+ * @return {string} The id for this block.
+ */
+const elementId = ( settings, name ) => `${ name }${ settings.idSuffix }`;
 
 /**
  * Category mapping: Internal category names to OpenTDB category IDs
@@ -403,9 +414,12 @@ const SetupScreen = ( { onStart } ) => {
 		<div
 			className="trivia-setup"
 			role="region"
-			aria-labelledby="trivia-title"
+			aria-labelledby={ elementId( settings, 'trivia-title' ) }
 		>
-			<h2 id="trivia-title" className="trivia-title">
+			<h2
+				id={ elementId( settings, 'trivia-title' ) }
+				className="trivia-title"
+			>
 				{ __( 'Trivia Challenge', 'trivia-challenge-block' ) }
 			</h2>
 			<p className="trivia-subtitle">
@@ -416,11 +430,11 @@ const SetupScreen = ( { onStart } ) => {
 			</p>
 
 			<div className="trivia-category-select">
-				<label htmlFor="trivia-category">
+				<label htmlFor={ elementId( settings, 'trivia-category' ) }>
 					{ __( 'Choose a Category:', 'trivia-challenge-block' ) }
 				</label>
 				<select
-					id="trivia-category"
+					id={ elementId( settings, 'trivia-category' ) }
 					value={ selectedCategory }
 					onChange={ ( e ) => setSelectedCategory( e.target.value ) }
 					disabled={ isLoading }
@@ -472,11 +486,11 @@ const SetupScreen = ( { onStart } ) => {
 			</div>
 
 			<div className="trivia-category-select">
-				<label htmlFor="trivia-difficulty">
+				<label htmlFor={ elementId( settings, 'trivia-difficulty' ) }>
 					{ __( 'Choose Difficulty:', 'trivia-challenge-block' ) }
 				</label>
 				<select
-					id="trivia-difficulty"
+					id={ elementId( settings, 'trivia-difficulty' ) }
 					value={ selectedDifficulty }
 					onChange={ ( e ) =>
 						setSelectedDifficulty( e.target.value )
@@ -846,7 +860,7 @@ const QuizScreen = ( {
 		<div
 			className="trivia-quiz"
 			role="region"
-			aria-labelledby="current-question"
+			aria-labelledby={ elementId( settings, 'current-question' ) }
 		>
 			{ /* Progress bar */ }
 			<div
@@ -929,7 +943,7 @@ const QuizScreen = ( {
 					{ currentQuestionIndex + 1 }
 				</div>
 				<div
-					id="current-question"
+					id={ elementId( settings, 'current-question' ) }
 					className="trivia-question"
 					tabIndex="-1"
 				>
@@ -939,7 +953,10 @@ const QuizScreen = ( {
 				<div
 					className="trivia-answers"
 					role="group"
-					aria-labelledby="current-question"
+					aria-labelledby={ elementId(
+						settings,
+						'current-question'
+					) }
 				>
 					{ shuffledAnswers.map( ( item, index ) => {
 						const isCorrect = isCorrectAnswer( item.originalIndex );
@@ -1093,9 +1110,9 @@ const ResultsScreen = ( { correctAnswers, totalQuestions, onRestart, category, d
 		<div
 			className="trivia-results"
 			role="region"
-			aria-labelledby="results-heading"
+			aria-labelledby={ elementId( settings, 'results-heading' ) }
 		>
-			<h2 id="results-heading">
+			<h2 id={ elementId( settings, 'results-heading' ) }>
 				{ __( 'Quiz Complete! 🎉', 'trivia-challenge-block' ) }
 			</h2>
 			<div className="trivia-results-score" aria-live="polite">
@@ -1309,6 +1326,8 @@ const initTriviaApp = () => {
 			...getSettings(),
 			...parseBlockSettings( rootElement ),
 			storageKey: getStorageKey( rootElement, index ),
+			// The first quiz keeps the original ids.
+			idSuffix: index === 0 ? '' : `-${ index + 1 }`,
 		};
 
 		render(
