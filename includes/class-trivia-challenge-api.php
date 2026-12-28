@@ -203,7 +203,9 @@ class Trivia_Challenge_API {
 	 * Asks for a full pool first. Some category and difficulty pairs have fewer
 	 * questions than that, so Open Trivia DB answers "not enough results"; for
 	 * those pairs the largest pool they can fill is fetched instead, and that size
-	 * is remembered for a week so later fetches go straight to it.
+	 * is remembered for a week so later fetches go straight to it. A size the
+	 * pair cannot fill even then is also remembered for a week, so a request for
+	 * that many questions or more is refused without calling Open Trivia DB again.
 	 *
 	 * @param string $category   Category.
 	 * @param string $difficulty Difficulty.
@@ -216,6 +218,12 @@ class Trivia_Challenge_API {
 		$small_size = 'hard' === $difficulty ? min( self::POOL_SIZE, max( 15, $amount + 5 ) ) : $amount;
 		$small_key  = self::cache_key( 'small', $category, $difficulty );
 		$known_size = get_transient( $small_key );
+		$short_key  = self::cache_key( 'short', $category, $difficulty );
+		$short_size = get_transient( $short_key );
+
+		if ( false !== $short_size && $small_size >= (int) $short_size ) {
+			return self::not_enough_questions();
+		}
 
 		if ( false !== $known_size ) {
 			// Older versions stored 1 here, which means the quiz size.
@@ -226,6 +234,8 @@ class Trivia_Challenge_API {
 				delete_transient( $small_key );
 				$pool = self::fetch_with_retry( $category, $difficulty, $small_size );
 			}
+
+			self::remember_short_size( $pool, $short_key, $small_size );
 
 			return $pool;
 		}
@@ -269,8 +279,35 @@ class Trivia_Challenge_API {
 		}
 
 		set_transient( $small_key, $small_size, WEEK_IN_SECONDS );
+		self::remember_short_size( $pool, $short_key, $small_size );
 
 		return $pool;
+	}
+
+	/**
+	 * Remember the smallest size a pair could not fill, after a fetch of that size
+	 *
+	 * @param array|WP_Error $pool      Result of the fetch.
+	 * @param string         $short_key Transient name.
+	 * @param int            $size      Number of questions the fetch asked for.
+	 */
+	private static function remember_short_size( $pool, $short_key, $size ) {
+		if ( is_wp_error( $pool ) && 'not_enough_questions' === $pool->get_error_code() ) {
+			set_transient( $short_key, $size, WEEK_IN_SECONDS );
+		}
+	}
+
+	/**
+	 * Error for a category and difficulty with fewer questions than asked for
+	 *
+	 * @return WP_Error
+	 */
+	private static function not_enough_questions() {
+		return new \WP_Error(
+			'not_enough_questions',
+			__( 'API returned no questions', 'trivia-challenge-block' ),
+			array( 'status' => 500 )
+		);
 	}
 
 	/**
@@ -410,11 +447,7 @@ class Trivia_Challenge_API {
 
 		// Open Trivia DB response code 1: the category has fewer questions than asked for.
 		if ( is_array( $data ) && isset( $data['response_code'] ) && 1 === $data['response_code'] ) {
-			return new \WP_Error(
-				'not_enough_questions',
-				__( 'API returned no questions', 'trivia-challenge-block' ),
-				array( 'status' => 500 )
-			);
+			return self::not_enough_questions();
 		}
 
 		// Open Trivia DB response code 5: rate limited (one request per IP every 5 seconds).
@@ -463,7 +496,7 @@ class Trivia_Challenge_API {
 	 * Generation 0 (never cleared) keeps the original names, so existing pools
 	 * stay valid after an update.
 	 *
-	 * @param string $type       'pool' or 'small'.
+	 * @param string $type       'pool', 'small' or 'short'.
 	 * @param string $category   Category.
 	 * @param string $difficulty Difficulty.
 	 * @return string
