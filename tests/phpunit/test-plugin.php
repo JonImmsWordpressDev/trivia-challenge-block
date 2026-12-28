@@ -298,6 +298,48 @@ class Plugin_Test extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A quiz larger than a small category can fill is refused from then on without another API call
+	 *
+	 * Otherwise every request for it calls Open Trivia DB again, and when rate
+	 * limited holds the PHP worker for the retry wait.
+	 */
+	public function test_size_a_small_category_cannot_fill_is_not_fetched_again() {
+		$requested_urls = array();
+		$fake_api       = function ( $pre, $args, $url ) use ( &$requested_urls ) {
+			$requested_urls[] = $url;
+			if ( false !== strpos( $url, 'api_count.php' ) ) {
+				return $this->fake_count_reply( 30 );
+			}
+			parse_str( (string) wp_parse_url( $url, PHP_URL_QUERY ), $query );
+			if ( (int) $query['amount'] > 30 ) {
+				return $this->fake_api_reply( array(), 1 );
+			}
+			return $this->fake_api_reply( $this->fake_results( (int) $query['amount'], 'easy' ) );
+		};
+		add_filter( 'pre_http_request', $fake_api, 10, 3 );
+		add_filter( 'trivia_challenge_rate_limit_wait', '__return_zero' );
+
+		\TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'mythology', 'easy', 10 ) );
+		$calls_after_pool = count( $requested_urls );
+
+		$first_large     = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'mythology', 'easy', 50 ) );
+		$calls_after_one = count( $requested_urls );
+		$second_large    = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'mythology', 'easy', 50 ) );
+		$small           = \TriviaChallenge\Trivia_Challenge_API::get_questions( $this->questions_request( 'mythology', 'easy', 10 ) )->get_data();
+
+		remove_filter( 'trivia_challenge_rate_limit_wait', '__return_zero' );
+		remove_filter( 'pre_http_request', $fake_api, 10 );
+
+		$this->assertSame( 3, $calls_after_pool );
+		$this->assertSame( 4, $calls_after_one );
+		$this->assertSame( 'not_enough_questions', $first_large->get_error_code() );
+		$this->assertSame( 'not_enough_questions', $second_large->get_error_code() );
+		$this->assertCount( 10, $small['data'] );
+		$this->assertTrue( $small['cached'] );
+		$this->assertCount( 4, $requested_urls );
+	}
+
+	/**
 	 * A small category still gets real questions when the retry is rate limited
 	 */
 	public function test_small_category_retries_after_rate_limit() {
